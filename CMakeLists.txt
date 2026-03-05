@@ -237,6 +237,7 @@ add_executable(engine-sim-app WIN32
     src/load_simulation_cluster.cpp
     src/mixer_cluster.cpp
     src/info_cluster.cpp
+    src/state_broadcaster.cpp
 
     # Include files
     include/delta.h
@@ -272,11 +273,17 @@ add_executable(engine-sim-app WIN32
     include/load_simulation_cluster.h
     include/mixer_cluster.h
     include/info_cluster.h
+    include/state_broadcaster.h
 )
 
 target_link_libraries(engine-sim-app
     engine-sim
 )
+
+if (WIN32)
+    target_link_libraries(engine-sim-app
+        ws2_32)
+endif (WIN32)
 
 if (DTV)
     target_link_libraries(engine-sim-app

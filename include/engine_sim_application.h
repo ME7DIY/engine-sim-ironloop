@@ -21,11 +21,14 @@
 #include "mixer_cluster.h"
 #include "info_cluster.h"
 #include "application_settings.h"
+#include "state_broadcaster.h"
 #include "transmission.h"
 
 #include "delta.h"
 #include "dtv.h"
 
+#include <cstdint>
+#include <string>
 #include <vector>
 
 class EngineSimApplication {
@@ -183,6 +186,11 @@ class EngineSimApplication {
 
         int m_oscillatorSampleOffset;
         int m_screen;
+        bool m_stateBroadcastEnabled;
+        std::string m_stateBroadcastHost;
+        uint16_t m_stateBroadcastPort;
+        StateBroadcaster m_stateBroadcaster;
+        uint64_t m_stateFrameCounter;
 
 #ifdef ATG_ENGINE_SIM_VIDEO_CAPTURE
         atg_dtv::Encoder m_encoder;

@@ -18,7 +18,37 @@
 
 #include <chrono>
 #include <stdlib.h>
+#include <limits>
 #include <sstream>
+#include <string>
+
+namespace {
+bool parseBoolEnv(const char *value, bool defaultValue) {
+    if (value == nullptr) return defaultValue;
+
+    const std::string normalized(value);
+    if (normalized == "1" || normalized == "true" || normalized == "TRUE" || normalized == "on" || normalized == "ON") {
+        return true;
+    }
+
+    if (normalized == "0" || normalized == "false" || normalized == "FALSE" || normalized == "off" || normalized == "OFF") {
+        return false;
+    }
+
+    return defaultValue;
+}
+
+uint16_t parsePortEnv(const char *value, uint16_t defaultPort) {
+    if (value == nullptr) return defaultPort;
+
+    char *endPtr = nullptr;
+    const long parsed = std::strtol(value, &endPtr, 10);
+    if (endPtr == value || *endPtr != '\0') return defaultPort;
+    if (parsed < 1 || parsed > (std::numeric_limits<uint16_t>::max)()) return defaultPort;
+
+    return static_cast<uint16_t>(parsed);
+}
+}
 
 #if ATG_ENGINE_SIM_DISCORD_ENABLED
 #include "../discord/Discord.h"
@@ -78,6 +108,10 @@ EngineSimApplication::EngineSimApplication() {
     m_screenWidth = 256;
     m_screenHeight = 256;
     m_screen = 0;
+    m_stateBroadcastEnabled = true;
+    m_stateBroadcastHost = "127.0.0.1";
+    m_stateBroadcastPort = 5555;
+    m_stateFrameCounter = 0;
     m_viewParameters.Layer0 = 0;
     m_viewParameters.Layer1 = 0;
 
@@ -164,6 +198,22 @@ void EngineSimApplication::initialize() {
     m_textRenderer.SetRenderer(m_engine.GetUiRenderer());
     m_textRenderer.SetFont(m_engine.GetConsole()->GetFont());
 
+    m_stateBroadcastEnabled = parseBoolEnv(std::getenv("ENGINE_SIM_UDP_ENABLED"), true);
+    const char *hostEnv = std::getenv("ENGINE_SIM_UDP_HOST");
+    if (hostEnv != nullptr && hostEnv[0] != '\0') {
+        m_stateBroadcastHost = hostEnv;
+    }
+
+    m_stateBroadcastPort = parsePortEnv(std::getenv("ENGINE_SIM_UDP_PORT"), 5555);
+
+    if (m_stateBroadcastEnabled) {
+        if (!m_stateBroadcaster.initialize(m_stateBroadcastHost.c_str(), m_stateBroadcastPort)) {
+            m_stateBroadcastEnabled = false;
+        }
+    }
+
+    m_stateFrameCounter = 0;
+
     loadScript();
 
     m_audioBuffer.initialize(44100, 44100);
@@ -243,6 +293,43 @@ void EngineSimApplication::process(float frame_dt) {
     auto proc_t1 = std::chrono::steady_clock::now();
 
     m_simulator->endFrame();
+
+    if (m_stateBroadcastEnabled && m_simulator != nullptr && m_simulator->getEngine() != nullptr) {
+        const uint64_t timestampMs = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch())
+                .count());
+
+        Engine *engine = m_simulator->getEngine();
+        double avgCombustionTempC = 0.0;
+        if (engine->getCylinderCount() > 0) {
+            double totalCombustionTemp = 0.0;
+            for (int i = 0; i < engine->getCylinderCount(); ++i) {
+                totalCombustionTemp += engine->getChamber(i)->m_system.temperature();
+            }
+            avgCombustionTempC = (totalCombustionTemp / engine->getCylinderCount()) - units::K0;
+        }
+
+        double avgIntakeTempC = 0.0;
+        if (engine->getIntakeCount() > 0) {
+            double totalIntakeTemp = 0.0;
+            for (int i = 0; i < engine->getIntakeCount(); ++i) {
+                totalIntakeTemp += engine->getIntake(i)->m_system.temperature();
+            }
+            avgIntakeTempC = (totalIntakeTemp / engine->getIntakeCount()) - units::K0;
+        }
+
+        m_stateBroadcaster.sendEngineState(
+            timestampMs,
+            m_stateFrameCounter++,
+            engine->getRpm(),
+            engine->getThrottle(),
+            engine->getManifoldPressure(),
+            engine->getIntakeAfr(),
+            engine->getExhaustO2(),
+            avgCombustionTempC,
+            avgIntakeTempC);
+    }
 
     auto duration = proc_t1 - proc_t0;
     if (iterationCount > 0) {
@@ -422,6 +509,8 @@ void EngineSimApplication::run() {
 }
 
 void EngineSimApplication::destroy() {
+    m_stateBroadcaster.shutdown();
+
     m_shaderSet.Destroy();
 
     m_engine.GetDevice()->DestroyGPUBuffer(m_geometryVertexBuffer);
